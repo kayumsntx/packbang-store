@@ -1747,7 +1747,7 @@ app.post("/api/custom-order/create", requireAuth, uploadOrderImages, async (req,
 // ---------- PUBLIC API: APPROVED CUSTOM ORDERS ----------
 app.get("/api/public/approved-custom-orders", async (req, res) => {
     try {
-        const orders = await CustomOrder.find({ status: 'approved' }).sort({ createdAt: -1 });
+        const orders = await CustomOrder.find({ status: { $in: ['approved', 'pending'] } }).sort({ createdAt: -1 });
         res.json({ success: true, orders });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
