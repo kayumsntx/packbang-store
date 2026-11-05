@@ -66,6 +66,30 @@ const wss = new WebSocketServer({
 });
 
 const wsClients = new Map();
+const sellerSignalSseClients = new Set();
+
+// Real-time signal broadcaster for seller dashboard & portal updates
+function broadcastSellerSignal(eventData) {
+    const payload = JSON.stringify({
+        type: 'SELLER_REALTIME_SIGNAL',
+        data: eventData || {},
+        timestamp: new Date().toISOString()
+    });
+
+    if (wss && wss.clients) {
+        wss.clients.forEach(client => {
+            if (client.readyState === 1) {
+                try { client.send(payload); } catch (e) {}
+            }
+        });
+    }
+
+    if (sellerSignalSseClients && sellerSignalSseClients.size > 0) {
+        sellerSignalSseClients.forEach(res => {
+            try { res.write(`data: ${payload}\n\n`); } catch (e) {}
+        });
+    }
+}
 
 
 // ==========================================
@@ -1736,6 +1760,17 @@ app.post("/api/custom-order/create", requireAuth, uploadOrderImages, async (req,
         });
         
         await order.save();
+
+        // Broadcast real-time signal to all sellers
+        broadcastSellerSignal({
+            event: "CUSTOM_ORDER_CREATED",
+            orderId: order.id,
+            title: order.title,
+            customerName: order.customerName,
+            budget: order.budget,
+            quantity: order.quantity
+        });
+
         res.json({ success: true, message: "Custom order created successfully!", order });
     } catch (err) {
         console.error("Custom order creation error:", err);
@@ -2539,6 +2574,31 @@ app.get('/api/seller/metrics', async (req, res) => {
     }
 });
 
+
+// ---------- REAL-TIME SIGNAL STREAM (FOR SELLER DASHBOARD) ----------
+app.get('/api/seller/signal-stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    if (res.flushHeaders) res.flushHeaders();
+
+    sellerSignalSseClients.add(res);
+
+    res.write(`data: ${JSON.stringify({ type: 'SIGNAL_STREAM_CONNECTED', timestamp: new Date().toISOString() })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+        try {
+            res.write(': keepalive\n\n');
+        } catch (e) {
+            clearInterval(keepAlive);
+        }
+    }, 25000);
+
+    req.on('close', () => {
+        clearInterval(keepAlive);
+        sellerSignalSseClients.delete(res);
+    });
+});
 
 // ---------- PUBLIC MESSAGING ENDPOINTS (FOR seller.packbang.com) ----------
 app.get("/api/public/custom-order/:id/messages", async (req, res) => {
