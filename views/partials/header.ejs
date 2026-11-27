@@ -1246,7 +1246,21 @@
             <ul class="nav-links">
                 <li><a href="/"><i class="fas fa-house"></i> Home</a></li>
                 <li><a href="/#lightning-deals"><i class="fas fa-bolt" style="color:var(--temu-orange);"></i> Lightning Deals</a></li>
-                <li><a href="/custom-orders"><i class="fas fa-pencil-ruler"></i> Custom Orders</a></li>
+ <li>
+  <a href="/custom-orders" style="font-weight: bold; font-size: 20px; background-color: #ffeb3b; color: #000; padding: 6px 12px; border-radius: 5px; text-decoration: none; display: inline-block; transition: 0.3s;" id="flash-custom">
+    <i class="fas fa-pencil-ruler"></i> Custom Orders
+  </a>
+  <script>
+    setInterval(function() {
+      var el = document.getElementById('flash-custom');
+      el.style.backgroundColor = (el.style.backgroundColor === 'rgb(255, 87, 34)') ? '#ffeb3b' : '#ff5722';
+      el.style.color = (el.style.color === 'rgb(255, 255, 255)') ? '#000000' : '#ffffff';
+    }, 600);
+  </script>
+</li>
+
+
+
                 <li><a href="/#categories"><i class="fas fa-border-all"></i> Categories</a></li>
                 <li><a href="/#factory-direct"><i class="fas fa-industry"></i> Factory Direct</a></li>
             </ul>
