@@ -95,7 +95,7 @@ function broadcastSellerSignal(eventData) {
 // ==========================================
 // DEBUG LOGGING
 // ==========================================
-console.log('🚀 Starting BAGNEST application...');
+console.log('🚀 Starting PackBang application...');
 console.log('📡 NODE_ENV:', process.env.NODE_ENV);
 console.log('📡 PORT:', process.env.PORT || 8000);
 console.log('📡 MONGODB_URI exists:', !!process.env.MONGODB_URI);
@@ -103,7 +103,7 @@ console.log('📡 MONGODB_URI exists:', !!process.env.MONGODB_URI);
 // ==========================================
 // MONGODB CONNECTION
 // ==========================================
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/bagnest_db";
+const MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost:127.0.0.1:27017/packbang";
 
 console.log('🔗 Connecting to MongoDB...');
 
