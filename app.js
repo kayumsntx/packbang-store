@@ -18,6 +18,7 @@ const cookieParser = require("cookie-parser");
 const { v4: uuidv4 } = require("uuid");
 const QRCode = require('qrcode');
 const mongoose = require("mongoose");
+const bcrypt = require("bcrypt");
 const steadfast = require("./steadfast");
 
 const Category = require("./models/Category");
@@ -57,10 +58,10 @@ const paymentService = require("./services/paymentService");
 
 
 const app = express();
-const PORT = process.env.PORT || 8000; 
+const PORT = process.env.PORT || 8000;
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ 
+const wss = new WebSocketServer({
     server,
     clientTracking: true
 });
@@ -152,6 +153,30 @@ const userSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 const User = mongoose.model("User", userSchema);
+async function hashPassword(password) {
+    if (typeof password !== "string" || Buffer.byteLength(password, "utf8") > 72) {
+        throw new Error("Password must not exceed 72 UTF-8 bytes");
+    }
+    return bcrypt.hash(password, 12);
+}
+
+async function verifyPasswordAndUpgrade(user, candidate) {
+    if (typeof candidate !== "string" || Buffer.byteLength(candidate, "utf8") > 72) {
+        return false;
+    }
+
+    const stored = user.password || "";
+
+    if (/^\$2[aby]\$\d{2}\$/.test(stored)) {
+        return bcrypt.compare(candidate, stored);
+    }
+
+    if (stored !== candidate) return false;
+
+    user.password = await hashPassword(candidate);
+    await user.save();
+    return true;
+}
 
 // Product Schema (UPDATED with multiple images, sizes, colors)
 const productSchema = new mongoose.Schema({
@@ -162,8 +187,8 @@ const productSchema = new mongoose.Schema({
     imagePath: { type: String, default: '/uploads/default.jpg' },
     images: [{ type: String, default: [] }],
     category: { type: String, default: 'General' },
-    stock: { 
-        type: Number, 
+    stock: {
+        type: Number,
         default: 0,
         min: 0
     },
@@ -226,10 +251,10 @@ const saleSchema = new mongoose.Schema({
     totalAmount: { type: Number, required: true },
     imagePath: { type: String, default: '/uploads/default.jpg' },
     saleDate: { type: Date, default: Date.now },
-    status: { 
-        type: String, 
+    status: {
+        type: String,
         enum: ['Pending', 'Processing', 'Shipped', 'Delivered', 'Completed', 'Cancelled'],
-        default: 'Pending' 
+        default: 'Pending'
     },
     isActiveCart: { type: Boolean, default: false },
     statusHistory: [{
@@ -329,19 +354,19 @@ const avatarStorage = new CloudinaryStorage({
 });
 
 // Multer Upload (Multiple Products Images)
-const uploadMultiple = multer({ 
+const uploadMultiple = multer({
   storage: productStorage,
   limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit
 }).array('productImages', 5); // Max 5 images
 
 // Multer Upload (Single Product Image - for backward compatibility)
-const uploadSingle = multer({ 
+const uploadSingle = multer({
   storage: productStorage,
   limits: { fileSize: 5 * 1024 * 1024 }
 }).single('newProductImage');
 
 // Multer Upload (Avatar)
-const avatarUpload = multer({ 
+const avatarUpload = multer({
   storage: avatarStorage,
   limits: { fileSize: 2 * 1024 * 1024 } // 2MB limit
 });
@@ -414,10 +439,10 @@ const bannerStorage = new CloudinaryStorage({
     },
 });
 
-const uploadBanner = multer({ 
+const uploadBanner = multer({
     storage: bannerStorage,
     limits: { fileSize: 5 * 1024 * 1024 } // 5MB per file
-}).array('bannerImages', 10); 
+}).array('bannerImages', 10);
 
 // ==========================================
 // EXPRESS SESSION CONFIGURATION
@@ -436,7 +461,7 @@ app.use(session({
         ttl: 14 * 24 * 60 * 60,
         autoRemove: 'native'
     }),
-    cookie: { 
+    cookie: {
         secure: isProduction ? true : false,
         maxAge: 24 * 60 * 60 * 1000,
         sameSite: 'lax',
@@ -483,7 +508,7 @@ app.use((req, res, next) => {
 //--------route--------------------------------
 // ============================================
 // app.js
-        
+
 app.get("/copy", (req, res) => {
     res.render("copy-page", {
         user: req.session.user || null,
@@ -592,7 +617,7 @@ async function createMultipleSales(salesData) {
 async function updateSaleStatus(saleId, status, updatedBy, updatedByRole) {
     const sale = await Sale.findOne({ saleId: saleId });
     if (!sale) return null;
-    
+
     const oldStatus = sale.status || 'Pending';
     sale.status = status;
     sale.statusHistory.push({
@@ -646,7 +671,7 @@ async function saveGuestCart(guestSessionId, items) {
         return null;
     }
     console.log(`💾 Saving guest cart for ${guestSessionId}:`, items.length, "items");
-    
+
     const existing = await GuestCart.findOne({ guestSessionId: guestSessionId });
     if (existing) {
         existing.items = items;
@@ -670,16 +695,16 @@ async function deleteGuestCart(guestSessionId) {
 // Active Order functions
 async function createOrUpdateActiveOrder(user, cartItems) {
     const userEmail = user.profile?.email || user.username;
-    
-    await Sale.deleteMany({ 
-        isActiveCart: true, 
-        customerEmail: userEmail 
+
+    await Sale.deleteMany({
+        isActiveCart: true,
+        customerEmail: userEmail
     });
-    
+
     if (cartItems.length > 0) {
         const totalAmount = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
         const productNames = cartItems.map(item => `${item.name} (${item.quantity}x)`).join(', ');
-        
+
         const activeOrder = {
             saleId: "ACTIVE-" + Date.now(),
             customerName: user.profile?.name || user.username,
@@ -694,15 +719,15 @@ async function createOrUpdateActiveOrder(user, cartItems) {
             saleDate: new Date(),
             status: 'Pending',
             isActiveCart: true,
-            statusHistory: [{ 
-                status: 'Pending', 
-                updatedBy: user.username, 
+            statusHistory: [{
+                status: 'Pending',
+                updatedBy: user.username,
                 updatedByRole: user.role || 'user',
                 timestamp: new Date()
             }],
             products: cartItems
         };
-        
+
         const sale = new Sale(activeOrder);
         await sale.save();
     }
@@ -724,7 +749,7 @@ async function loadUserCart(req, user) {
             const guestCart = await getGuestCart(guestSessionId);
             if (guestCart && guestCart.items.length > 0) {
                 console.log("🔄 Merging guest cart:", guestCart.items.length, "items");
-                
+
                 guestCart.items.forEach(guestItem => {
                     const existingItem = req.session.cart.find(
                         item => item.id === guestItem.id
@@ -743,10 +768,10 @@ async function loadUserCart(req, user) {
                         });
                     }
                 });
-                
+
                 await deleteGuestCart(guestSessionId);
                 // Note: cannot clear cookie here (no res reference); cookie will expire naturally
-                
+
                 if (req.session.cart.length > 0) {
                     await saveUserCart(user.id, req.session.cart);
                     console.log("✅ Merged cart saved:", req.session.cart.length, "items");
@@ -763,24 +788,24 @@ async function ensureSuperAdmin() {
     try {
         console.log('🔐 Checking for Super Admin...');
         const superAdmin = await User.findOne({ username: 'superadmin' });
-        
+
         if (!superAdmin) {
             console.log('🔐 No Super Admin found. Creating...');
-            
+
             const superAdminPassword = process.env.SUPER_ADMIN_PASSWORD;
-            
+
             if (!superAdminPassword) {
                 console.error('❌ SUPER_ADMIN_PASSWORD not found in environment!');
                 console.error('⚠️ Please set SUPER_ADMIN_PASSWORD in Render Environment Variables');
                 return;
             }
-            
+
             console.log('✅ SUPER_ADMIN_PASSWORD found in environment');
-            
+
             const newSuperAdmin = new User({
                 id: "USR-SUPER-ADMIN-" + Date.now(),
                 username: "superadmin",
-                password: superAdminPassword,
+                password: await hashPassword(superAdminPassword),
                 role: "admin",
                 profile: {
                     name: "Super Admin",
@@ -792,7 +817,7 @@ async function ensureSuperAdmin() {
                     createdAt: new Date()
                 }
             });
-            
+
             await newSuperAdmin.save();
             console.log('✅ Super Admin created successfully!');
             console.log('📧 Username: superadmin');
@@ -811,7 +836,7 @@ async function ensureSuperAdmin() {
 
 const requireSuperAdmin = (req, res, next) => {
     if (req.session && req.session.user) {
-        const isSuperAdmin = req.session.user.username === 'superadmin' || 
+        const isSuperAdmin = req.session.user.username === 'superadmin' ||
                             req.session.user.profile?.isSuperAdmin === true;
         if (isSuperAdmin) {
             return next();
@@ -867,13 +892,13 @@ const broadcastRefresh = (data = {}) => {
         return;
     }
     lastBroadcastTime = now;
-    
+
     const message = JSON.stringify({
         type: "REFRESH_DATA",
         timestamp: new Date().toISOString(),
         ...data
     });
-    
+
     let activeClients = 0;
     wss.clients.forEach((client) => {
         if (client.readyState === 1) {
@@ -881,7 +906,7 @@ const broadcastRefresh = (data = {}) => {
             activeClients++;
         }
     });
-    
+
     if (activeClients > 0) {
         console.log(`📡 Broadcast sent to ${activeClients} active clients`);
     }
@@ -897,7 +922,7 @@ app.get("/test-db", async (req, res) => {
     try {
         const userCount = await User.countDocuments();
         const users = await User.find({}, { password: 0 });
-        
+
         res.json({
             success: true,
             database: 'Connected',
@@ -959,7 +984,7 @@ app.post("/register", async (req, res) => {
     const newUser = {
       id: "USR-" + Date.now(),
       username: username.trim(),
-      password: password,
+      password: await hashPassword(password),
       role: assignedRole,
       profile: {
         name: username.trim(),
@@ -991,10 +1016,10 @@ app.post("/register", async (req, res) => {
 app.get("/login", (req, res) => {
     console.log('🔐 GET /login called');
     const redirect = req.query.redirect || null;
-    res.render("login", { 
-        error: null, 
+    res.render("login", {
+        error: null,
         message: req.query.message || null,
-        redirect: redirect 
+        redirect: redirect
     });
 });
 
@@ -1002,12 +1027,12 @@ app.post("/login", async (req, res) => {
     console.log('========================================');
     console.log('🔐 POST /login called');
     console.log('========================================');
-    
+
     const { username, password, redirect } = req.body;
-    
+
     console.log('📝 Username received:', username);
     console.log('📝 Password received:', password ? '***' : 'empty');
-    
+
     if (!username || !password) {
         console.log('❌ Missing username or password');
         return res.render("login", {
@@ -1033,9 +1058,9 @@ app.post("/login", async (req, res) => {
         }
 
         console.log('✅ User found:', matchingUser.username);
-        console.log('🔑 Match result:', matchingUser.password === password);
 
-        if (matchingUser.password !== password) {
+
+        if (!(await verifyPasswordAndUpgrade(matchingUser, password))) {
             console.log('❌ Password mismatch for:', matchingUser.username);
             return res.render("login", {
                 error: "Invalid Username or Password.",
@@ -1046,7 +1071,7 @@ app.post("/login", async (req, res) => {
 
         console.log('✅ Password matched!');
 
-        const isSuperAdmin = matchingUser.username === 'superadmin' || 
+        const isSuperAdmin = matchingUser.username === 'superadmin' ||
                            (matchingUser.profile && matchingUser.profile.isSuperAdmin === true);
 
         req.session.user = {
@@ -1098,7 +1123,7 @@ app.get("/logout", async (req, res) => {
   if (req.session.user && req.session.cart) {
     await saveUserCart(req.session.user.id, req.session.cart);
   }
-  
+
   req.session.destroy((err) => {
     if (err) console.error("Error destroying terminal session map:", err);
     res.redirect("/login");
@@ -1139,7 +1164,7 @@ app.get("/", async (req, res) => {
       }
     }
 
-    // ✅ PackBang Banners 
+    // ✅ PackBang Banners
 const banners = await Banner.find({ isActive: true }).sort({ order: 1 });
 
 
@@ -1159,7 +1184,7 @@ const banners = await Banner.find({ isActive: true }).sort({ order: 1 });
     res.render("home", {
       banners: banners,
       products: products,
-      offers: specialOffers, // 
+      offers: specialOffers, //
       cartCount: cartCount,
       user: req.session.user || null,
       isGuest: !req.session.user,
@@ -1222,7 +1247,7 @@ app.get("/my-orders", requireAuth, async (req, res) => {
   try {
     const userEmail = req.session.user.profile?.email || req.session.user.username;
     const categories = await Category.find().sort({ order: 1 }); // 🔥 যোগ করা হয়েছে
-    
+
     const userOrders = await Sale.find({
       $or: [
         { customerEmail: userEmail },
@@ -1231,12 +1256,12 @@ app.get("/my-orders", requireAuth, async (req, res) => {
       saleId: { $regex: /^SALE-/ },
       isActiveCart: { $ne: true }
     }).sort({ saleDate: -1 });
-    
+
     const totalOrders = userOrders.length;
     const totalAmount = userOrders.reduce((sum, order) => sum + (order.totalAmount || 0), 0);
     const averageAmount = totalOrders > 0 ? (totalAmount / totalOrders).toFixed(2) : '0.00';
     const pendingCount = userOrders.filter(o => (o.status || 'Pending').toLowerCase() === 'pending').length;
-    
+
     res.render("my-orders", {
       user: req.session.user,
       orders: userOrders,
@@ -1260,7 +1285,7 @@ app.get("/terminal", requireCashierOrAdmin, async (req, res) => {
     const categories = await Category.find().sort({ order: 1 }); // 🔥 যোগ করা হয়েছে
 
     let userCart = req.session.cart || [];
-    
+
     if (userCart.length === 0 && req.session.user) {
       const dbCart = await getUserCart(req.session.user.id);
       if (dbCart && dbCart.items.length > 0) {
@@ -1306,19 +1331,19 @@ const customOrderSchema = new mongoose.Schema({
     unitPrice: { type: Number, default: 0 },
     termsAccepted: { type: Boolean, default: true },
     deadline: { type: Date, default: null },
-    status: { 
-        type: String, 
+    status: {
+        type: String,
         enum: ['pending', 'approved', 'rejected', 'assigned', 'in_progress', 'seller_completed', 'received', 'completed', 'cancelled'],
-        default: 'pending' 
+        default: 'pending'
     },
     adminNotes: { type: String, default: '' },
     assignedSellerId: { type: String, default: null },
     assignedSellerName: { type: String, default: null },
     agreedPrice: { type: Number, default: 0 },
-    paymentStatus: { 
-        type: String, 
-        enum: ['unpaid', 'pending', 'paid_to_admin', 'refunded'], 
-        default: 'unpaid' 
+    paymentStatus: {
+        type: String,
+        enum: ['unpaid', 'pending', 'paid_to_admin', 'refunded'],
+        default: 'unpaid'
     },
     escrowAmount: { type: Number, default: 0 },
     paymentMethod: { type: String, default: '' },
@@ -1333,10 +1358,10 @@ const customOrderSchema = new mongoose.Schema({
     adminFeeAmount: { type: Number, default: 0 },
     grandTotal: { type: Number, default: 0 },
     sellerPayoutAmount: { type: Number, default: 0 },
-    payoutStatus: { 
-        type: String, 
-        enum: ['pending', 'eligible', 'paid', 'withheld'], 
-        default: 'pending' 
+    payoutStatus: {
+        type: String,
+        enum: ['pending', 'eligible', 'paid', 'withheld'],
+        default: 'pending'
     },
     payoutTransactionId: { type: String, default: '' },
     payoutAt: { type: Date, default: null },
@@ -1350,10 +1375,10 @@ const customOrderSchema = new mongoose.Schema({
         deliveryTime: { type: String, default: '' },
         note: { type: String, default: '' },
         termsAccepted: { type: Boolean, default: true },
-        status: { 
-            type: String, 
-            enum: ['pending', 'accepted', 'rejected'], 
-            default: 'pending' 
+        status: {
+            type: String,
+            enum: ['pending', 'accepted', 'rejected'],
+            default: 'pending'
         },
         createdAt: { type: Date, default: Date.now }
     }],
@@ -1703,7 +1728,7 @@ const uploadOrderImages = multer({
 
 app.post("/api/custom-order/create", requireAuth, uploadOrderImages, async (req, res) => {
     const { title, description, budget, quantity, unit, unitPrice, deadline, termsAccepted } = req.body;
-    
+
     try {
         if (!title || !description) {
             return res.status(400).json({ success: false, message: "Title and description are required." });
@@ -1730,7 +1755,7 @@ app.post("/api/custom-order/create", requireAuth, uploadOrderImages, async (req,
         if (req.files && req.files.length > 0) {
             imageUrls = req.files.map(file => file.path);
         }
-        
+
         const commissionConfig = await getAdminCommissionConfig();
         const totalFeePct = commissionConfig.percent || 5.0;
         const feeAmount = Math.round((budgetNum * totalFeePct) / 100 * 100) / 100;
@@ -1758,7 +1783,7 @@ app.post("/api/custom-order/create", requireAuth, uploadOrderImages, async (req,
             termsAccepted: true,
             status: 'pending'
         });
-        
+
         await order.save();
 
         // Broadcast real-time signal to all sellers
@@ -1803,11 +1828,11 @@ app.post("/api/public/custom-order/:id/bid", async (req, res) => {
         const order = await CustomOrder.findOne({ id: req.params.id });
         if (!order) return res.status(404).json({ success: false, message: "Order not found" });
         if (order.status !== 'approved') return res.status(400).json({ success: false, message: "Order is not open for bidding" });
-        
+
         const parsedAmount = parseFloat(amount);
         const parsedUnitPrice = unitPrice ? parseFloat(unitPrice) : parsedAmount;
         const totalCalculated = (order.quantity && order.quantity > 0) ? Math.round(parsedUnitPrice * order.quantity * 100) / 100 : parsedAmount;
-        
+
         const bid = {
             sellerId: sellerId || ('SELLER-' + Date.now()),
             sellerPhone: sellerPhone || '',
@@ -1834,14 +1859,14 @@ app.get(["/api/custom-orders", "/api/my-custom-orders"], requireAuth, async (req
     try {
         const user = req.session.user;
         let filter = {};
-        
+
         // If user is a seller, only display approved orders
         if (user.role === 'seller' || user.role === 'authorized_cashier') {
             filter.status = 'approved';
         }
         // Admin can view all custom orders
         // Customer only views their own orders
-        
+
         const orders = await CustomOrder.find(filter).sort({ createdAt: -1 });
         res.json({ success: true, orders });
     } catch (err) {
@@ -1865,7 +1890,7 @@ app.get("/api/custom-order/:id", requireAuth, async (req, res) => {
     try {
         const order = await CustomOrder.findOne({ id: req.params.id });
         if (!order) return res.status(404).json({ success: false, message: "Order not found" });
-        
+
         // Check permission: customer can view own, admin/seller can view approved
         const user = req.session.user;
         if (order.customerId !== user.id && user.role !== 'admin' && user.role !== 'superadmin' && user.role !== 'seller') {
@@ -1880,20 +1905,20 @@ app.get("/api/custom-order/:id", requireAuth, async (req, res) => {
 // ---------- ADMIN: APPROVE/REJECT CUSTOM ORDER ----------
 app.put("/api/admin/custom-order/:id", requireAdmin, async (req, res) => {
     const { status, adminNotes } = req.body;
-    
+
     try {
         const order = await CustomOrder.findOne({ id: req.params.id });
         if (!order) return res.status(404).json({ success: false, message: "Order not found" });
-        
+
         if (!['approved', 'rejected'].includes(status)) {
             return res.status(400).json({ success: false, message: "Invalid status" });
         }
-        
+
         order.status = status;
         if (adminNotes) order.adminNotes = adminNotes;
         order.updatedAt = new Date();
         await order.save();
-        
+
         res.json({ success: true, message: `Order ${status} successfully`, order });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -1904,7 +1929,7 @@ app.put("/api/admin/custom-order/:id", requireAdmin, async (req, res) => {
 app.post("/api/custom-order/:id/bid", requireSellerOrAdmin, async (req, res) => {
     const { amount, deliveryTime, note } = req.body;
     const user = req.session.user;
-    
+
     try {
         // Custom order bidding requires Trade License and NID (KYC updated)
         const kycCheck = await verifySellerCanBidCustomOrder(user.id, user.phone);
@@ -1913,17 +1938,17 @@ app.post("/api/custom-order/:id/bid", requireSellerOrAdmin, async (req, res) => 
         }
         const order = await CustomOrder.findOne({ id: req.params.id });
         if (!order) return res.status(404).json({ success: false, message: "Order not found" });
-        
+
         if (order.status !== 'approved') {
             return res.status(400).json({ success: false, message: "Order is not open for bidding" });
         }
-        
+
         // Check if seller already bid
         const existingBid = order.bids.find(b => b.sellerId === user.id);
         if (existingBid) {
             return res.status(400).json({ success: false, message: "You have already placed a bid on this order" });
         }
-        
+
         const bid = {
             sellerId: user.id,
             sellerName: user.profile?.name || user.username,
@@ -1932,11 +1957,11 @@ app.post("/api/custom-order/:id/bid", requireSellerOrAdmin, async (req, res) => 
             note: note || '',
             status: 'pending'
         };
-        
+
         order.bids.push(bid);
         order.updatedAt = new Date();
         await order.save();
-        
+
         res.json({ success: true, message: "Bid placed successfully", bid });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -1947,22 +1972,22 @@ app.post("/api/custom-order/:id/bid", requireSellerOrAdmin, async (req, res) => 
 app.put(["/api/custom-order/:orderId/bid/:bidId", "/api/admin/custom-order/:orderId/bid/:bidId"], requireAuth, async (req, res) => {
     const { action } = req.body; // 'accept' or 'reject'
     const user = req.session.user;
-    
+
     try {
         const order = await CustomOrder.findOne({ id: req.params.orderId });
         if (!order) return res.status(404).json({ success: false, message: "Order not found" });
-        
+
         // Permission check: customer who placed the order OR admin
         const isOwner = order.customerId === user.id;
         const isAdmin = user.role === 'admin' || user.role === 'superadmin' || user.isSuperAdmin;
-        
+
         if (!isOwner && !isAdmin) {
             return res.status(403).json({ success: false, message: "Only the customer who created this order or an administrator can accept or reject bids." });
         }
-        
+
         const bidIndex = order.bids.findIndex(b => b._id.toString() === req.params.bidId);
         if (bidIndex === -1) return res.status(404).json({ success: false, message: "Bid not found" });
-        
+
         if (action === 'accept') {
             order.bids.forEach((b, idx) => {
                 if (idx !== bidIndex) b.status = 'rejected';
@@ -1993,10 +2018,10 @@ app.put(["/api/custom-order/:orderId/bid/:bidId", "/api/admin/custom-order/:orde
         } else {
             return res.status(400).json({ success: false, message: "Invalid action" });
         }
-        
+
         order.updatedAt = new Date();
         await order.save();
-        
+
         res.json({ success: true, message: "Bid " + action + "ed successfully", order });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -2129,7 +2154,7 @@ app.get('/api/seller/products', async (req, res) => {
         }
 
         const products = await Product.find(query).sort({ createdAt: -1 });
-        
+
         // Calculate summary stats
         const totalStockValue = products.reduce((sum, p) => sum + ((p.price || 0) * (p.stock || 0)), 0);
         const lowStockCount = products.filter(p => (p.stock || 0) <= 5).length;
@@ -3689,7 +3714,7 @@ app.post("/api/admin/seller-posts/:productId/toggle-active", requireAdmin, async
         res.json({
             success: true,
             isActive: product.isActive,
-            message: product.isActive 
+            message: product.isActive
                 ? `Product "${product.name}" is now visible live in marketplace.`
                 : `Product "${product.name}" is now paused/hidden from marketplace.`
         });
@@ -3910,10 +3935,10 @@ app.post("/admin/terms", requireAdmin, async (req, res) => {
         terms.updatedAt = new Date();
         await terms.save();
 
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             message: `${isSeller ? 'Seller' : 'Customer'} terms and conditions updated and published successfully!`,
-            terms 
+            terms
         });
     } catch (err) {
         console.error("Admin terms save error:", err);
@@ -3993,11 +4018,11 @@ app.get("/product/:productId", async (req, res) => {
 // ---------- CATEGORY APIs ----------
 app.get('/api/categories', async (req, res) => {
     const categories = await Category.find().sort({ order: 1 });
-    
+
     // Parent categories and child categories tree structure
     const parentCategories = categories.filter(c => !c.parentId);
     const childCategories = categories.filter(c => c.parentId);
-    
+
     // Map parent categories to their respective children
     const tree = parentCategories.map(parent => ({
         ...parent.toObject(),
@@ -4107,7 +4132,7 @@ app.get('/api/admin/banners', requireAdmin, async (req, res) => {
 app.post('/api/admin/banners', requireAdmin, uploadBanner, async (req, res) => {
     try {
         const { title, link } = req.body;
-        
+
         if (!req.files || req.files.length === 0) {
             return res.status(400).json({ success: false, message: "অন্তত একটি ছবি দরকার" });
         }
@@ -4129,10 +4154,10 @@ app.post('/api/admin/banners', requireAdmin, uploadBanner, async (req, res) => {
             newBanners.push(banner);
         }
 
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             message: `${newBanners.length}টি ব্যানার আপলোড হয়েছে`,
-            banners: newBanners 
+            banners: newBanners
         });
     } catch (err) {
         res.status(400).json({ success: false, message: err.message });
@@ -4185,7 +4210,7 @@ app.post('/api/admin/banners/reorder', requireAdmin, async (req, res) => {
 
 app.post("/api/cart/add", async (req, res) => {
   const { productId, quantity = 1, size = '', color = '' } = req.body;
-  
+
   try {
     const targetProduct = await getProductById(productId);
 
@@ -4242,19 +4267,19 @@ app.post("/api/cart/add", async (req, res) => {
 
       await saveUserCart(req.session.user.id, req.session.cart);
       await createOrUpdateActiveOrder(req.session.user, req.session.cart);
-      
+
       cartCount = req.session.cart.reduce((sum, item) => sum + item.quantity, 0);
       isGuest = false;
       console.log("✅ Added to user cart:", req.session.cart.length, "items");
-      
+
     } else {
       const guestSessionId = req.guestSessionId;
       console.log("🔍 Adding to guest cart:", guestSessionId);
-      
+
       if (!guestSessionId) {
         return res.status(400).json({ success: false, message: "Guest session not found" });
       }
-      
+
       let guestCart = await getGuestCart(guestSessionId);
       let items = guestCart ? guestCart.items : [];
 
@@ -4279,10 +4304,10 @@ app.post("/api/cart/add", async (req, res) => {
       console.log("✅ Added to guest cart:", items.length, "items");
     }
 
-    broadcastRefresh({ 
-      action: "cart_added", 
+    broadcastRefresh({
+      action: "cart_added",
       productId: productId,
-      cartCount: cartCount 
+      cartCount: cartCount
     });
 
     return res.json({
@@ -4304,9 +4329,9 @@ app.post("/api/cart/remove", async (req, res) => {
   try {
     // Helper to find index matching product ID and variants (size & color)
     const findItemIndex = (items) => {
-      let idx = items.findIndex(item => 
-        item.id === productId && 
-        (item.size || '') === (size || '') && 
+      let idx = items.findIndex(item =>
+        item.id === productId &&
+        (item.size || '') === (size || '') &&
         (item.color || '') === (color || '')
       );
       // Fallback to product ID matching if exact variant not found
@@ -4358,10 +4383,10 @@ app.post("/api/cart/remove", async (req, res) => {
       }
     }
 
-    broadcastRefresh({ 
-      action: "cart_removed", 
+    broadcastRefresh({
+      action: "cart_removed",
       productId: productId,
-      cartCount: cartCount 
+      cartCount: cartCount
     });
 
     return res.json({
@@ -4531,7 +4556,7 @@ app.post("/api/cart/checkout", async (req, res) => {
     userCart.forEach((item) => {
       const newSaleId = "SALE-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
       lastSaleId = newSaleId;
-      
+
       salesDocs.push({
         saleId: newSaleId,
         customerName: customerName,
@@ -4545,9 +4570,9 @@ app.post("/api/cart/checkout", async (req, res) => {
         imagePath: item.imagePath || '/uploads/default.jpg',
         saleDate: now,
         status: 'Pending',
-        statusHistory: [{ 
-          status: 'Pending', 
-          updatedBy: customerName, 
+        statusHistory: [{
+          status: 'Pending',
+          updatedBy: customerName,
           updatedByRole: 'customer',
           timestamp: now
         }],
@@ -4571,16 +4596,16 @@ app.post("/api/cart/checkout", async (req, res) => {
 
     req.session.lastSaleId = lastSaleId;
     req.session.cart = [];
-    
+
     if (req.session.user) {
       await saveUserCart(req.session.user.id, []);
     } else if (req.guestSessionId) {
       await deleteGuestCart(req.guestSessionId);
     }
 
-    await Sale.deleteMany({ 
-      isActiveCart: true, 
-      customerEmail: customerEmail 
+    await Sale.deleteMany({
+      isActiveCart: true,
+      customerEmail: customerEmail
     });
 
     req.session.save((err) => {
@@ -4617,27 +4642,27 @@ app.post("/api/cart/checkout", async (req, res) => {
 // ---------- PROFILE APIs ----------
 app.post("/api/profile/update", requireAuth, async (req, res) => {
   const { name, email, phone, address } = req.body;
-  
+
   try {
     const user = await User.findOne({ id: req.session.user.id });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
-    
+
     if (!user.profile) {
       user.profile = {};
     }
-    
+
     if (name) user.profile.name = name;
     if (email) user.profile.email = email;
     if (phone) user.profile.phone = phone;
     if (address) user.profile.address = address;
-    
+
     await user.save();
     req.session.user.profile = user.profile;
-    
-    res.json({ 
-      success: true, 
+
+    res.json({
+      success: true,
       message: "Profile updated successfully",
       profile: user.profile
     });
@@ -4650,7 +4675,7 @@ app.post("/api/profile/update", requireAuth, async (req, res) => {
 app.get("/profile", requireAuth, async (req, res) => {
   try {
     const user = await User.findOne({ id: req.session.user.id });
-    res.render("profile", { 
+    res.render("profile", {
       user: req.session.user,
       profile: user?.profile || {}
     });
@@ -4662,31 +4687,31 @@ app.get("/profile", requireAuth, async (req, res) => {
 
 app.post("/api/profile/password", requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body;
-  
+
   try {
     const user = await User.findOne({ id: req.session.user.id });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
-    
-    if (user.password !== currentPassword) {
+
+    if (!(await verifyPasswordAndUpgrade(user, currentPassword))) {
       return res.status(400).json({ success: false, message: "Current password is incorrect" });
     }
-    
-    if (!newPassword || newPassword.length < 6) {
-      return res.status(400).json({ success: false, message: "New password must be at least 6 characters" });
+
+    if (!newPassword || newPassword.length < 6 || Buffer.byteLength(newPassword, "utf8") > 72) {
+      return res.status(400).json({ success: false, message: "Password must be at least 6 characters and no more than 72 UTF-8 bytes" });
     }
-    
+
     if (req.session.user.username === 'superadmin' || req.session.user.profile?.isSuperAdmin === true) {
       user.profile.passwordChanged = true;
     }
-    
-    user.password = newPassword;
+
+    user.password = await hashPassword(newPassword);
     await user.save();
-    
-    res.json({ 
-      success: true, 
-      message: "Password updated successfully" 
+
+    res.json({
+      success: true,
+      message: "Password updated successfully"
     });
   } catch (err) {
     console.error("Password update error:", err);
@@ -4699,23 +4724,23 @@ app.post("/api/profile/avatar", requireAuth, avatarUpload.single('avatar'), asyn
   if (!req.file) {
     return res.status(400).json({ success: false, message: "No image uploaded" });
   }
-  
+
   try {
     const user = await User.findOne({ id: req.session.user.id });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
-    
+
     if (!user.profile) {
       user.profile = {};
     }
-    
+
     user.profile.avatar = req.file.path;
     await user.save();
     req.session.user.profile.avatar = user.profile.avatar;
-    
-    res.json({ 
-      success: true, 
+
+    res.json({
+      success: true,
       message: "Profile picture updated",
       avatar: user.profile.avatar
     });
@@ -4728,10 +4753,10 @@ app.post("/api/profile/avatar", requireAuth, avatarUpload.single('avatar'), asyn
 // ---------- SUPER ADMIN ROUTES ----------
 app.get("/superadmin/dashboard", requireSuperAdmin, async (req, res) => {
   try {
-    const users = await User.find({});
+    const users = await User.find({}, { role: 1, username: 1 });
     const products = await Product.find({});
     const sales = await Sale.find({});
-    
+
     const stats = {
       totalUsers: users.length,
       totalProducts: products.length,
@@ -4742,7 +4767,7 @@ app.get("/superadmin/dashboard", requireSuperAdmin, async (req, res) => {
       userCount: users.filter(u => u.role === 'user').length,
       pendingOrders: sales.filter(s => (s.status || 'Pending') === 'Pending').length
     };
-    
+
     res.render("superadmin-dashboard", {
       user: req.session.user,
       stats: stats,
@@ -4756,7 +4781,7 @@ app.get("/superadmin/dashboard", requireSuperAdmin, async (req, res) => {
 
 app.get("/superadmin/admins", requireSuperAdmin, async (req, res) => {
   try {
-    const users = await User.find({});
+    const users = await User.find({}, { password: 0 });
     const admins = users.filter(u => u.role === 'admin' && u.username !== 'superadmin');
     res.render("superadmin-admins", {
       user: req.session.user,
@@ -4771,25 +4796,24 @@ app.get("/superadmin/admins", requireSuperAdmin, async (req, res) => {
 
 app.post("/superadmin/admin/create", requireSuperAdmin, async (req, res) => {
   const { username, password, email, name } = req.body;
-  
+
   try {
-    const existing = await User.findOne({ 
-      username: { $regex: new RegExp(`^${username.trim()}$`, "i") } 
+    const existing = await User.findOne({
+      username: { $regex: new RegExp(`^${username.trim()}$`, "i") }
     });
-    
+
     if (existing) {
       return res.status(400).json({ success: false, message: "Username already exists" });
     }
-    
+
     const reservedUsernames = ['admin', 'superadmin'];
     if (reservedUsernames.includes(username.trim().toLowerCase())) {
       return res.status(400).json({ success: false, message: "This username is reserved." });
     }
-    
     const newAdmin = new User({
       id: "USR-ADMIN-" + Date.now(),
       username: username.trim(),
-      password: password,
+      password: await hashPassword(password),
       role: "admin",
       profile: {
         name: name || username.trim(),
@@ -4799,13 +4823,16 @@ app.post("/superadmin/admin/create", requireSuperAdmin, async (req, res) => {
         createdAt: new Date()
       }
     });
-    
+
     await newAdmin.save();
-    
-    res.json({ 
-      success: true, 
+
+    const safeAdmin = newAdmin.toObject();
+    delete safeAdmin.password;
+
+    res.json({
+      success: true,
       message: "Admin created successfully",
-      user: newAdmin
+      user: safeAdmin
     });
   } catch (err) {
     console.error("Admin create error:", err);
@@ -4815,23 +4842,23 @@ app.post("/superadmin/admin/create", requireSuperAdmin, async (req, res) => {
 
 app.post("/superadmin/admin/delete", requireSuperAdmin, async (req, res) => {
   const { userId } = req.body;
-  
+
   try {
     if (userId === req.session.user.id) {
       return res.status(400).json({ success: false, message: "Cannot delete yourself" });
     }
-    
+
     const user = await User.findOne({ id: userId });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
-    
+
     if (user.username === 'superadmin') {
       return res.status(400).json({ success: false, message: "Cannot delete Super Admin" });
     }
-    
+
     await User.deleteOne({ id: userId });
-    
+
     res.json({ success: true, message: "Admin deleted successfully" });
   } catch (err) {
     console.error("Admin delete error:", err);
@@ -4842,7 +4869,7 @@ app.post("/superadmin/admin/delete", requireSuperAdmin, async (req, res) => {
 // ---------- ADMIN ROUTES ----------
 app.get("/admin/users", requireAdmin, async (req, res) => {
   try {
-    const users = await User.find({});
+    const users = await User.find({}, { password: 0 });
     const safeUsers = users.map(u => {
       const { password, ...safeUser } = u.toObject();
       return safeUser;
@@ -4860,38 +4887,38 @@ app.get("/admin/users", requireAdmin, async (req, res) => {
 // ---------- UPDATE USER ROLE (Admin Only) ----------
 app.post("/api/user/role", requireAdmin, async (req, res) => {
   const { userId, role } = req.body;
-  
+
   try {
     const user = await User.findOne({ id: userId });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
-    
+
     if (user.username === 'superadmin' || user.profile?.isSuperAdmin === true) {
       return res.status(403).json({ success: false, message: "❌ Cannot change Super Admin role!" });
     }
-    
-    const isSuperAdmin = req.session.user.username === 'superadmin' || 
+
+    const isSuperAdmin = req.session.user.username === 'superadmin' ||
                          req.session.user.profile?.isSuperAdmin === true;
-    
+
     if (role === 'admin' && !isSuperAdmin) {
-      return res.status(403).json({ 
-        success: false, 
-        message: "❌ Only Super Admin can create new Admins!" 
+      return res.status(403).json({
+        success: false,
+        message: "❌ Only Super Admin can create new Admins!"
       });
     }
-    
+
     // ✅ এখানে 'seller' যোগ করুন
     const validRoles = ['user', 'authorized_cashier', 'seller', 'admin'];
     if (!validRoles.includes(role)) {
       return res.status(400).json({ success: false, message: "Invalid role" });
     }
-    
+
     user.role = role;
     await user.save();
-    
-    res.json({ 
-      success: true, 
+
+    res.json({
+      success: true,
       message: `✅ User role updated to ${role}`
     });
   } catch (err) {
@@ -4902,26 +4929,26 @@ app.post("/api/user/role", requireAdmin, async (req, res) => {
 
 app.post("/api/user/delete", requireAdmin, async (req, res) => {
   const { userId } = req.body;
-  
+
   try {
     if (userId === req.session.user.id) {
       return res.status(400).json({ success: false, message: "Cannot delete yourself" });
     }
-    
+
     const user = await User.findOne({ id: userId });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
-    
+
     if (user.username === 'superadmin' || user.profile?.isSuperAdmin === true) {
       return res.status(403).json({ success: false, message: "❌ Cannot delete Super Admin!" });
     }
-    
+
     await User.deleteOne({ id: userId });
-    
-    res.json({ 
-      success: true, 
-      message: "✅ User deleted successfully" 
+
+    res.json({
+      success: true,
+      message: "✅ User deleted successfully"
     });
   } catch (err) {
     console.error("User delete error:", err);
@@ -4934,13 +4961,13 @@ app.get("/admin/inventory", requireAdmin, async (req, res) => {
   try {
     const products = await Product.find({});
     const sales = await Sale.find({});
-    
+
     const categories = await Category.find().sort({ order: 1 });
 
     res.render("admin-inventory", {
       products: products,
       sales: sales,
-      categories: categories, 
+      categories: categories,
     });
   } catch (err) {
     console.error("Inventory error:", err);
@@ -4954,9 +4981,9 @@ app.get("/admin/categories", requireAdmin, (req, res) => {
 
 // ---------- PRODUCT CREATE (MULTIPLE IMAGES + VARIANTS) ----------
 app.post("/product/create", requireAdmin, uploadMultiple, async (req, res) => {
-  const { 
-    newProductName, 
-    newProductPrice, 
+  const {
+    newProductName,
+    newProductPrice,
     newProductStock,
     colors,
     sizes,
@@ -4968,12 +4995,12 @@ app.post("/product/create", requireAdmin, uploadMultiple, async (req, res) => {
   try {
     let mainImage = '/uploads/default.jpg';
     let allImages = [];
-    
+
     if (req.files && req.files.length > 0) {
       mainImage = req.files[0].path;
       allImages = req.files.map(file => file.path);
     }
-    
+
     const colorArray = colors ? colors.split(',').map(c => c.trim()).filter(c => c) : [];
     const sizeArray = sizes ? sizes.split(',').map(s => s.trim()).filter(s => s) : [];
 
@@ -5027,10 +5054,10 @@ app.post("/product/create", requireAdmin, uploadMultiple, async (req, res) => {
 
 // ---------- PRODUCT UPDATE (MULTIPLE IMAGES + VARIANTS) ----------
 app.post("/product/update", requireAdmin, uploadMultiple, async (req, res) => {
-  const { 
-    productId, 
-    updateProductName, 
-    updateProductPrice, 
+  const {
+    productId,
+    updateProductName,
+    updateProductPrice,
     updateProductStock,
     updateColors,
     updateSizes,
@@ -5150,8 +5177,8 @@ app.post("/product/delete", requireAdmin, async (req, res) => {
       `);
     }
 
-    const hasBeenSold = await Sale.exists({ 
-      productName: { $regex: new RegExp(`^${targetProduct.name.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, "i") } 
+    const hasBeenSold = await Sale.exists({
+      productName: { $regex: new RegExp(`^${targetProduct.name.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, "i") }
     });
 
     if (hasBeenSold) {
@@ -5188,8 +5215,8 @@ app.get("/sales", requireSellerOrAdmin, async (req, res) => {
     const isSuperAdmin = user.username === 'superadmin' || user.profile?.isSuperAdmin === true;
     const isAdmin = user.role === 'admin' || user.username?.toLowerCase() === 'admin' || isSuperAdmin;
     const isSeller = user.role === 'seller';
-    
-    let regularSalesQuery = { 
+
+    let regularSalesQuery = {
       saleId: { $regex: /^SALE-/ },
       isActiveCart: { $ne: true }
     };
@@ -5303,22 +5330,22 @@ app.get("/seller/sales-report", requireSellerOrAdmin, (req, res) => {
 // ---------- ADMIN ORDERS ----------
 app.get("/admin/orders", requireAdmin, async (req, res) => {
   try {
-    const realOrders = await Sale.find({ 
+    const realOrders = await Sale.find({
       saleId: { $regex: /^SALE-/ },
       isActiveCart: { $ne: true }
     }).sort({ saleDate: -1 });
-    
-    const activeCarts = await Sale.find({ 
+
+    const activeCarts = await Sale.find({
       saleId: { $regex: /^ACTIVE-/ },
-      isActiveCart: true 
+      isActiveCart: true
     }).sort({ saleDate: -1 });
-    
+
     const pendingCount = realOrders.filter(o => (o.status || 'Pending') === 'Pending').length;
     const processingCount = realOrders.filter(o => o.status === 'Processing').length;
     const shippedCount = realOrders.filter(o => o.status === 'Shipped').length;
     const deliveredCount = realOrders.filter(o => o.status === 'Delivered').length;
     const cancelledCount = realOrders.filter(o => o.status === 'Cancelled').length;
-    
+
     res.render("admin-orders", {
       user: req.session.user,
       orders: realOrders,
@@ -5338,22 +5365,22 @@ app.get("/admin/orders", requireAdmin, async (req, res) => {
 
 app.post("/api/order/status", requireAdmin, async (req, res) => {
     const { saleId, status } = req.body;
-    
+
     try {
         const updatedBy = req.session.user.username;
         const updatedByRole = req.session.user.role || 'user';
-        
+
         const sale = await Sale.findOne({ saleId: saleId });
         if (!sale) {
             return res.status(404).json({ success: false, message: "Order not found" });
         }
-        
-       
+
+
         const formattedStatus = status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
-        
+
         const oldStatus = sale.status || 'Pending';
         sale.status = formattedStatus;
-        
+
         if (!sale.statusHistory) {
             sale.statusHistory = [];
         }
@@ -5364,17 +5391,17 @@ app.post("/api/order/status", requireAdmin, async (req, res) => {
             timestamp: new Date(),
             fromStatus: oldStatus
         });
-        
+
         sale.lastUpdatedBy = updatedBy;
         sale.lastUpdatedByRole = updatedByRole;
         sale.lastUpdatedAt = new Date();
-        
-        await sale.save(); 
-        
+
+        await sale.save();
+
         broadcastRefresh({ action: "order_updated", saleId: saleId, status: formattedStatus });
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: `Order status updated to ${formattedStatus}`,
             status: formattedStatus,
             updatedBy: updatedBy,
@@ -5383,7 +5410,7 @@ app.post("/api/order/status", requireAdmin, async (req, res) => {
         });
     } catch (err) {
         console.error("Order status update error:", err);
-        
+
         res.status(500).json({ success: false, message: err.message || "Server error" });
     }
 });
@@ -5482,13 +5509,13 @@ app.get("/api/order/courier-status/:saleId", requireAdmin, async (req, res) => {
 app.get("/admin/stock-report", requireAdmin, async (req, res) => {
   try {
     const products = await Product.find({ isActive: true }).sort({ name: 1 });
-    
+
     const totalProducts = products.length;
     const totalStock = products.reduce((sum, p) => sum + (p.stock || 0), 0);
     const lowStockItems = products.filter(p => p.stock > 0 && p.stock <= 5);
     const outOfStockItems = products.filter(p => p.stock <= 0);
     const inStockItems = products.filter(p => p.stock > 5);
-    
+
     res.render("admin-stock-report", {
       user: req.session.user,
       products: products,
@@ -5511,7 +5538,7 @@ app.get("/admin/stock-report", requireAdmin, async (req, res) => {
 // ---------- CHECKOUT SUCCESS (Guest and Member) ----------
 app.get("/checkout-success", (req, res) => {
   const saleId = req.session.lastSaleId || null;
-  
+
   res.render("checkout-success", {
     customerName: req.session.lastCustomerName || 'Valued Customer',
     customerEmail: req.session.lastCustomerEmail || 'Not provided',
@@ -5529,21 +5556,21 @@ app.get("/packing-slip/:saleId", requireAuth, async (req, res) => {
   try {
     const { saleId } = req.params;
     const order = await Sale.findOne({ saleId: saleId });
-    
+
     if (!order) {
       return res.status(404).send("Order not found");
     }
-    
-    const isAdmin = req.session.user.role === 'admin' || 
+
+    const isAdmin = req.session.user.role === 'admin' ||
                     req.session.user.username.toLowerCase() === 'admin' ||
                     req.session.user.isSuperAdmin === true;
     const isCashier = req.session.user.role === 'authorized_cashier';
     const isOwner = order.customerEmail === req.session.user.profile?.email;
-    
+
     if (!isAdmin && !isCashier && !isOwner) {
       return res.status(403).send("Access Denied");
     }
-    
+
     let qrImage = null;
     try {
       const qrData = JSON.stringify({
@@ -5553,7 +5580,7 @@ app.get("/packing-slip/:saleId", requireAuth, async (req, res) => {
         status: order.status || 'Pending',
         url: `http://localhost:${PORT}/scan-order/${order.saleId}`
       });
-      
+
       qrImage = await QRCode.toDataURL(qrData, {
         width: 200,
         margin: 1,
@@ -5565,7 +5592,7 @@ app.get("/packing-slip/:saleId", requireAuth, async (req, res) => {
     } catch (qrError) {
       console.error("QR Generation Error:", qrError);
     }
-    
+
     const slipData = {
       saleId: order.saleId,
       customerName: order.customerName || 'Valued Customer',
@@ -5592,14 +5619,14 @@ app.get("/packing-slip/:saleId", requireAuth, async (req, res) => {
       }),
       products: order.products || []
     };
-    
+
     res.render("packing-slip", {
       user: req.session.user,
       order: slipData,
       qrImage: qrImage,
       isAdmin: isAdmin || isCashier
     });
-    
+
   } catch (error) {
     console.error("Packing Slip Error:", error);
     res.status(500).send("Error generating packing slip");
@@ -5621,22 +5648,22 @@ app.get("/track-order/:saleId", requireAuth, async (req, res) => {
   try {
     const { saleId } = req.params;
     const order = await Sale.findOne({ saleId: saleId });
-    
+
     if (!order) {
       return res.status(404).send("Order not found");
     }
-    
-    const isSuperAdmin = req.session.user.username === 'superadmin' || 
+
+    const isSuperAdmin = req.session.user.username === 'superadmin' ||
                          req.session.user.profile?.isSuperAdmin === true;
-    const isAdmin = req.session.user.role === 'admin' || 
+    const isAdmin = req.session.user.role === 'admin' ||
                     req.session.user.username.toLowerCase() === 'admin';
-    const isOwner = order.customerEmail === req.session.user.profile?.email || 
+    const isOwner = order.customerEmail === req.session.user.profile?.email ||
                     order.customerName?.toLowerCase() === req.session.user.username?.toLowerCase();
-    
+
     if (!isSuperAdmin && !isAdmin && !isOwner) {
       return res.status(403).send("Access Denied: You can only track your own orders.");
     }
-    
+
     const statusSteps = {
       'pending': { step: 1, label: 'Order Placed', icon: 'fa-clock', color: '#f39c12' },
       'processing': { step: 2, label: 'Processing', icon: 'fa-spinner', color: '#3182ce' },
@@ -5644,10 +5671,10 @@ app.get("/track-order/:saleId", requireAuth, async (req, res) => {
       'delivered': { step: 4, label: 'Delivered', icon: 'fa-check-circle', color: '#27ae60' },
       'cancelled': { step: 0, label: 'Cancelled', icon: 'fa-times-circle', color: '#e53e3e' }
     };
-    
+
     const currentStatus = order.status || 'pending';
     const stepInfo = statusSteps[currentStatus.toLowerCase()] || statusSteps['pending'];
-    
+
     res.render("track-order", {
       user: req.session.user,
       order: order,
@@ -5667,22 +5694,22 @@ app.get("/order/qr/:saleId", requireAuth, async (req, res) => {
   try {
     const { saleId } = req.params;
     const order = await Sale.findOne({ saleId: saleId });
-    
+
     if (!order) {
       return res.status(404).send("Order not found");
     }
-    
-    const isSuperAdmin = req.session.user.username === 'superadmin' || 
+
+    const isSuperAdmin = req.session.user.username === 'superadmin' ||
                          req.session.user.profile?.isSuperAdmin === true;
-    const isAdmin = req.session.user.role === 'admin' || 
+    const isAdmin = req.session.user.role === 'admin' ||
                     req.session.user.username.toLowerCase() === 'admin';
-    const isOwner = order.customerEmail === req.session.user.profile?.email || 
+    const isOwner = order.customerEmail === req.session.user.profile?.email ||
                     order.customerName?.toLowerCase() === req.session.user.username?.toLowerCase();
-    
+
     if (!isSuperAdmin && !isAdmin && !isOwner) {
       return res.status(403).send("Access Denied");
     }
-    
+
     const qrData = JSON.stringify({
       saleId: order.saleId,
       customerName: order.customerName,
@@ -5690,7 +5717,7 @@ app.get("/order/qr/:saleId", requireAuth, async (req, res) => {
       status: order.status || 'Pending',
       url: `http://localhost:${PORT}/scan-order/${order.saleId}`
     });
-    
+
     const qrImage = await QRCode.toDataURL(qrData, {
       width: 300,
       margin: 2,
@@ -5699,13 +5726,13 @@ app.get("/order/qr/:saleId", requireAuth, async (req, res) => {
         light: '#ffffff'
       }
     });
-    
+
     res.render("order-qr", {
       user: req.session.user,
       order: order,
       qrImage: qrImage
     });
-    
+
   } catch (error) {
     console.error("QR Code Error:", error);
     res.status(500).send("Error generating QR code");
@@ -5717,26 +5744,26 @@ app.get("/scan-order/:saleId", requireAuth, async (req, res) => {
   try {
     const { saleId } = req.params;
     const order = await Sale.findOne({ saleId: saleId });
-    
+
     if (!order) {
       return res.status(404).send("Order not found");
     }
-    
-    const isSuperAdmin = req.session.user.username === 'superadmin' || 
+
+    const isSuperAdmin = req.session.user.username === 'superadmin' ||
                          req.session.user.profile?.isSuperAdmin === true;
-    const isAdmin = req.session.user.role === 'admin' || 
+    const isAdmin = req.session.user.role === 'admin' ||
                     req.session.user.username.toLowerCase() === 'admin';
     const isCashier = req.session.user.role === 'authorized_cashier';
-    const isOwner = order.customerEmail === req.session.user.profile?.email || 
+    const isOwner = order.customerEmail === req.session.user.profile?.email ||
                     order.customerName?.toLowerCase() === req.session.user.username?.toLowerCase();
-    
+
     if (!isSuperAdmin && !isAdmin && !isCashier && !isOwner) {
       return res.status(403).send("Access Denied");
     }
-    
+
     const currentStatus = order.status || 'Pending';
     let possibleActions = [];
-    
+
     if (isSuperAdmin || isAdmin) {
       if (currentStatus === 'Pending') possibleActions.push('processing');
       if (currentStatus === 'Processing') possibleActions.push('shipped');
@@ -5747,7 +5774,7 @@ app.get("/scan-order/:saleId", requireAuth, async (req, res) => {
     } else if (isCashier) {
       if (currentStatus === 'Pending') possibleActions.push('processing');
     }
-    
+
     res.render("scan-order", {
       user: req.session.user,
       order: order,
@@ -5764,36 +5791,36 @@ app.get("/scan-order/:saleId", requireAuth, async (req, res) => {
 
 app.post("/api/order/scan-update", requireAuth, async (req, res) => {
   const { saleId, status } = req.body;
-  
+
   try {
     const user = req.session.user;
     const isSuperAdmin = user.username === 'superadmin' || user.profile?.isSuperAdmin === true;
     const isAdmin = user.role === 'admin' || user.username.toLowerCase() === 'admin';
     const isCashier = user.role === 'authorized_cashier';
-    
+
     const sale = await Sale.findOne({ saleId: saleId });
     if (!sale) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
-    
+
     const currentStatus = sale.status || 'Pending';
-    
+
     if (isCashier && status !== 'processing') {
-      return res.status(403).json({ 
-        success: false, 
-        message: "Cashier can only update to 'Processing'" 
+      return res.status(403).json({
+        success: false,
+        message: "Cashier can only update to 'Processing'"
       });
     }
-    
+
     if (!isSuperAdmin && !isAdmin && !isCashier) {
-      return res.status(403).json({ 
-        success: false, 
-        message: "You don't have permission to update this order" 
+      return res.status(403).json({
+        success: false,
+        message: "You don't have permission to update this order"
       });
     }
-    
+
     sale.status = status;
-    
+
     if (!sale.statusHistory) {
       sale.statusHistory = [];
     }
@@ -5805,22 +5832,22 @@ app.post("/api/order/scan-update", requireAuth, async (req, res) => {
       fromStatus: currentStatus,
       via: 'QR Scan'
     });
-    
+
     sale.lastUpdatedBy = user.username;
     sale.lastUpdatedByRole = user.role || 'user';
     sale.lastUpdatedAt = new Date();
-    
+
     await sale.save();
-    
-    broadcastRefresh({ 
-      action: "order_updated", 
-      saleId: saleId, 
+
+    broadcastRefresh({
+      action: "order_updated",
+      saleId: saleId,
       status: status,
       via: 'QR Scan'
     });
-    
-    res.json({ 
-      success: true, 
+
+    res.json({
+      success: true,
       message: `Order updated to ${status} via QR Scan`,
       status: status
     });
@@ -5835,17 +5862,17 @@ app.post("/api/order/scan-update", requireAuth, async (req, res) => {
 
 wss.on("connection", (socket, req) => {
   console.log("✅ New WebSocket client connected");
-  
+
   const clientId = uuidv4();
   wsClients.set(clientId, socket);
-  
-  socket.send(JSON.stringify({ 
-    type: "CONNECTED", 
+
+  socket.send(JSON.stringify({
+    type: "CONNECTED",
     clientId: clientId,
     message: "Connected to BAGNEST WebSocket Server",
     timestamp: new Date().toISOString()
   }));
-  
+
   const pingInterval = setInterval(() => {
     if (socket.readyState === 1) {
       socket.send(JSON.stringify({ type: "PING" }));
@@ -5855,11 +5882,11 @@ wss.on("connection", (socket, req) => {
   socket.on("message", (rawData) => {
     try {
       const data = JSON.parse(rawData);
-      
+
       if (data.type === "PONG") {
         return;
       }
-      
+
       if (data.type === "CHAT_MSG") {
         wss.clients.forEach((client) => {
           if (client.readyState === 1 && client !== socket) {
