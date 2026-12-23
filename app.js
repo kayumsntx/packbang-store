@@ -904,8 +904,20 @@ const broadcastRefresh = (data = {}) => {
 // ROUTES
 // ==========================================
 
+// ---------- HEALTH CHECK ----------
+app.get("/healthz", (req, res) => {
+    const connected = mongoose.connection.readyState === 1;
+    return res.status(connected ? 200 : 503).json({
+        status: connected ? "ok" : "unavailable",
+        database: connected ? "connected" : "disconnected"
+    });
+});
+
 // ---------- TEST ROUTES ----------
 app.get("/test-db", async (req, res) => {
+    if (process.env.NODE_ENV === "production") {
+        return res.sendStatus(404);
+    }
     try {
         const userCount = await User.countDocuments();
         const users = await User.find({}, { password: 0 });
