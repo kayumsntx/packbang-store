@@ -106,20 +106,7 @@ console.log('📡 MONGODB_URI exists:', !!process.env.MONGODB_URI);
 // ==========================================
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost:127.0.0.1:27017/packbang";
 
-console.log('🔗 Connecting to MongoDB...');
-
-mongoose.connect(MONGODB_URI, {
-    serverSelectionTimeoutMS: 10000,
-    socketTimeoutMS: 45000,
-})
-.then(() => {
-    console.log("✅ MongoDB connected successfully");
-    ensureSuperAdmin();
-})
-.catch(err => {
-    console.error("❌ MongoDB connection error:", err);
-    console.log("⚠️ Please check your MONGODB_URI in .env file");
-});
+// MongoDB connection and HTTP startup are handled at the end of this file.
 
 mongoose.connection.on('disconnected', () => {
     console.log('⚠️ MongoDB disconnected');
@@ -796,8 +783,7 @@ async function ensureSuperAdmin() {
 
             if (!superAdminPassword) {
                 console.error('❌ SUPER_ADMIN_PASSWORD not found in environment!');
-                console.error('⚠️ Please set SUPER_ADMIN_PASSWORD in Render Environment Variables');
-                return;
+                throw new Error('SUPER_ADMIN_PASSWORD is required to initialize Super Admin');
             }
 
             console.log('✅ SUPER_ADMIN_PASSWORD found in environment');
@@ -828,10 +814,11 @@ async function ensureSuperAdmin() {
         }
     } catch (error) {
         console.error('❌ Error creating Super Admin:', error.message);
+        throw error;
     }
+
+
 }
-
-
 // AUTH MIDDLEWARE
 
 const requireSuperAdmin = (req, res, next) => {
@@ -6118,6 +6105,24 @@ app.post('/api/custom-order/:orderId/rate', async (req, res) => {
 });
 
 
-server.listen(PORT, () =>
-  console.log("BAGNEST online at http://localhost:" + PORT)
-  );
+async function startServer() {
+    try {
+        await mongoose.connect(MONGODB_URI, {
+            serverSelectionTimeoutMS: 10000,
+            socketTimeoutMS: 45000,
+        });
+
+        console.log('✅ MongoDB connected successfully');
+
+        await ensureSuperAdmin();
+
+        server.listen(PORT, () => {
+            console.log('BAGNEST online at http://localhost:' + PORT);
+        });
+    } catch (error) {
+        console.error('❌ Application startup failed:', error);
+        process.exit(1);
+    }
+}
+
+startServer();
